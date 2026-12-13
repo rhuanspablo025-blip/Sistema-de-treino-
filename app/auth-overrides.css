@@ -14,3 +14,7 @@
 .login-links a:hover {
   text-decoration: underline;
 }
+
+.login-input .password-visibility{flex:none;border:0;background:transparent;color:var(--teal);font-size:11px;font-weight:700;padding:8px 2px}
+.login-input .password-visibility:focus-visible,.login-links a:focus-visible{outline:2px solid var(--teal);outline-offset:3px;border-radius:3px}
+@media(prefers-reduced-motion:reduce){.login-page *{scroll-behavior:auto;animation-duration:.01ms!important;transition-duration:.01ms!important}}
