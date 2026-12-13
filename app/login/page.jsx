@@ -18,6 +18,7 @@ const UserIcon = () => <Icon>○</Icon>;
 export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -57,7 +58,7 @@ export default function LoginPage() {
       <p className="login-copy">Entre para acessar as fichas de treino da sua academia.</p>
       <form onSubmit={handleSubmit} autoComplete="on">
         <label><span>Usuário</span><div className="login-input"><UserIcon /><input name="username" type="text" required minLength="3" maxLength="30" autoComplete="username" placeholder="seu_usuario" /></div></label>
-        <label><span>Senha</span><div className="login-input"><LockKeyhole /><input name="password" type="password" required autoComplete="current-password" placeholder="Sua senha" /></div></label>
+        <label><span>Senha</span><div className="login-input"><LockKeyhole /><input name="password" type={showPassword ? "text" : "password"} required autoComplete="current-password" placeholder="Sua senha" /><button type="button" className="password-visibility" aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? "Ocultar" : "Mostrar"}</button></div></label>
         <label className="remember-login"><input name="rememberMe" type="checkbox" defaultChecked /> <span>Manter conectado por 30 dias</span></label>
         {error && <p className="login-error" role="alert">{error}</p>}
         <button className="primary-button" disabled={loading}>{loading ? 'Entrando...' : 'Entrar'}<ArrowRight /></button>
