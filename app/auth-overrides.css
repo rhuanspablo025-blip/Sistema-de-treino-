@@ -18,3 +18,7 @@
 .login-input .password-visibility{flex:none;border:0;background:transparent;color:var(--teal);font-size:11px;font-weight:700;padding:8px 2px}
 .login-input .password-visibility:focus-visible,.login-links a:focus-visible{outline:2px solid var(--teal);outline-offset:3px;border-radius:3px}
 @media(prefers-reduced-motion:reduce){.login-page *{scroll-behavior:auto;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+.auth-credit-brand{display:inline-flex;align-items:center;justify-content:center;min-width:110px;min-height:54px;padding:5px 8px;border-radius:8px;background:#11141b}
+.auth-credit-brand img{width:96px;height:auto;max-height:45px;object-fit:contain}
+.auth-credit-brand:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
