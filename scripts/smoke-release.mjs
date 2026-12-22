@@ -148,7 +148,7 @@ try {
       await page.goto(`${base}/login`);
       await page.locator('input[name="username"]').fill('student');
       await page.locator('input[name="password"]').fill(password);
-      await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+      await page.getByRole('button', { name: /^Entrar/ }).click();
       await page.waitForURL(`${base}/`);
       await page.locator('.workout-day-selector select').selectOption(browserWorkoutId);
       await page.getByLabel('Repetições da série 1', { exact: true }).fill('12');
