@@ -8,6 +8,7 @@ import { clearLoginFailures, checkLoginRateLimit, recordLoginFailure } from '../
 import { writeAuditLog } from '../../../../lib/audit';
 import { verifyPassword } from '../../../../lib/identity-service.mjs';
 import { createHash, randomUUID } from 'node:crypto';
+import { findLoginIdentity } from '../../../../lib/identity-login.mjs';
 
 export const runtime = 'nodejs';
 
@@ -32,8 +33,7 @@ export async function POST(request) {
     let validPassword = user && user.active !== false && await bcrypt.compare(String(password), user.passwordHash || '');
     if (!user) {
       const client = await getTursoClient();
-      const identity = await client.execute({ sql: `SELECT u.id,u.full_name,u.username,u.role,u.status,c.password_hash FROM identity_users u JOIN identity_credentials c ON c.user_id=u.id WHERE u.username=? COLLATE NOCASE LIMIT 1`, args: [normalizedUsername] });
-      const row = identity.rows[0];
+      const row = await findLoginIdentity(client, normalizedUsername);
       if (row) {
         user = { id: row.id, name: row.full_name, username: row.username, role: row.role === 'PERSONAL' ? 'trainer' : 'student', active: row.status === 'ACTIVE', sessionVersion: 0, identityV2: true };
         validPassword = user.active && Buffer.byteLength(password, 'utf8') <= 256 && await verifyPassword(password, row.password_hash);
@@ -48,7 +48,6 @@ export async function POST(request) {
     await clearLoginFailures(rate.key);
     if (user.role === 'SUPER_ADMIN') await writeAuditLog(database, { userId: user.id, action: 'super_admin_login', resource: 'auth', resourceId: user.id, metadata: { ipAddress } });
     const financialAccess = await getFinancialAccess(user);
-    if (financialAccess.blocked || financialAccess.restricted) return NextResponse.json({ error: 'Acesso suspenso por inadimplência. Entre em contato com o responsável financeiro.' }, { status: 423 });
     const rememberMe = payload.rememberMe !== false;
     const maxAge = rememberMe ? SESSION_DURATION : TEMP_SESSION_DURATION;
     const token = await createSession(user, maxAge);
@@ -57,7 +56,7 @@ export async function POST(request) {
       const now = new Date();
       await client.execute({ sql: 'INSERT INTO identity_sessions(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)', args: [randomUUID(), user.id, createHash('sha256').update(token).digest('hex'), new Date(now.getTime() + maxAge * 1000).toISOString(), now.toISOString()] });
     }
-    const response = NextResponse.json({ user: { id: user.id, name: user.name, username: user.username, role: user.role } });
+    const response = NextResponse.json({ user: { id: user.id, name: user.name, username: user.username, role: user.role }, access: financialAccess });
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',

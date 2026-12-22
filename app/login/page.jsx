@@ -44,7 +44,7 @@ export default function LoginPage() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Não foi possível entrar.');
-      window.location.href = safeDestination();
+      window.location.href = body.access?.blocked || body.access?.restricted ? '/billing' : safeDestination();
     } catch (loginError) {
       setError(loginError.message);
       setLoading(false);

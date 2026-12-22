@@ -5,6 +5,7 @@ import { getDatabase, getTursoClient } from '../../../lib/mongodb';
 import { resolveAuthenticatedIdentity, canManageStudent } from '../../../lib/identity-authorization.mjs';
 import { writeAuditLog } from '../../../lib/audit';
 import { hasAnyRole, isAdminUser } from '../../../lib/user-roles';
+import { saveHistoryRecord } from '../../../lib/workout-history-store.mjs';
 
 export const runtime = 'nodejs';
 const idPattern = /^[0-9a-f-]{36}$/i;
@@ -46,6 +47,7 @@ export async function POST(request) {
   try {
     const payload = await request.json();
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return NextResponse.json({ error: 'Dados do treino inválidos.' }, { status: 400 });
+    if (payload.requestId !== undefined && (typeof payload.requestId !== 'string' || !idPattern.test(payload.requestId))) return NextResponse.json({ error: 'Identificador do registro inválido.' }, { status: 400 });
     const studentId = text(payload.studentId, 64) || access.user.id;
     const workoutId = text(payload.workoutId, 64);
     const exerciseId = text(payload.exerciseId, 64);
@@ -78,10 +80,11 @@ export async function POST(request) {
       observations: text(payload.observations), createdAt: now,
     };
     if (Number.isNaN(record.date.getTime()) || record.date > new Date(Date.now() + 60_000)) return NextResponse.json({ error: 'Data do treino inválida.' }, { status: 400 });
-    await database.collection('workout_history').insertOne(record);
-    await writeAuditLog(database, { userId: access.user.id, action: 'record_workout', resource: 'workout_history', resourceId: record.id, metadata: { studentId, workoutId, exerciseId } });
-    return NextResponse.json({ record }, { status: 201 });
-  } catch {
+    const saved = await saveHistoryRecord(database, record, payload.requestId, access.user.id);
+    if (saved.created) await writeAuditLog(database, { userId: access.user.id, action: 'record_workout', resource: 'workout_history', resourceId: saved.record.id, metadata: { studentId, workoutId, exerciseId } });
+    return NextResponse.json({ record: saved.record }, { status: saved.created ? 201 : 200 });
+  } catch (error) {
+    if (error.status === 409) return NextResponse.json({ error: 'Este identificador já foi usado em outro registro.' }, { status: 409 });
     return NextResponse.json({ error: 'Não foi possível registrar o treino.' }, { status: 500 });
   }
 }
