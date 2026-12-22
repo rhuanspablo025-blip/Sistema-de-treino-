@@ -15,7 +15,7 @@ import store from '../lib/turso-document-store.cjs';
 const directory = await mkdtemp(join(tmpdir(), 'atlasfit-smoke-'));
 const databaseUrl = `file:${join(directory, 'smoke.db')}`;
 const password = `Smoke-${randomBytes(16).toString('hex')}`;
-const ids = Object.fromEntries(['trainer', 'student', 'outsider', 'exercise'].map(name => [name, randomUUID()]));
+const ids = Object.fromEntries(['trainer', 'student', 'outsider', 'blocked', 'exercise'].map(name => [name, randomUUID()]));
 let server;
 try {
   const client = createClient({ url: databaseUrl });
@@ -23,11 +23,12 @@ try {
     await store.initializeSchema(client);
     const db = store.createTursoDatabase(client, databaseUrl);
     const passwordHash = await bcrypt.hash(password, 4);
-    for (const [name, role] of [['trainer', 'trainer'], ['student', 'student'], ['outsider', 'student']]) {
+    for (const [name, role] of [['trainer', 'trainer'], ['student', 'student'], ['outsider', 'student'], ['blocked', 'student']]) {
       await db.collection('users').insertOne({ id: ids[name], name, username: name, role, active: true, passwordHash, createdAt: new Date() });
     }
     for (const name of ['student', 'outsider']) await db.collection('students').insertOne({ id: randomUUID(), userId: ids[name], name, active: true, trainerId: name === 'student' ? ids.trainer : randomUUID() });
     await db.collection('exercises').insertOne({ id: ids.exercise, name: 'Smoke exercise', nameKey: 'smoke exercise', active: true });
+    await db.collection('access_blocks').insertOne({ id: randomUUID(), userId: ids.blocked, status: 'ACTIVE', level: 'TOTAL', endsAt: null });
   } finally { client.close(); }
 
   const socket = createServer();
@@ -65,6 +66,12 @@ try {
   const trainer = await login('trainer');
   const student = await login('student');
   const outsider = await login('outsider');
+  const blocked = await login('blocked');
+  const blockedDashboard = await request('/api/dashboard', blocked);
+  assert.equal(blockedDashboard.body.currentUser.financialAccess.blocked, true);
+  assert.deepEqual(blockedDashboard.body.workouts, []);
+  assert.equal((await request('/api/workout-plans', blocked)).response.status, 423);
+  assert.equal((await request('/api/finance/my-account', blocked)).response.status, 200);
   const dashboard = await request('/api/dashboard', trainer);
   assert.equal(dashboard.response.status, 200);
   assert.deepEqual(dashboard.body.students.map(row => row.id), [ids.student]);

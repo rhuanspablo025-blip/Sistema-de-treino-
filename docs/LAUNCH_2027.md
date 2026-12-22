@@ -17,6 +17,8 @@ runtime no roadmap visual. O código atual utiliza Turso/libSQL.
 - Painel reconhece alunos SQL Identity V2 sem exigir duplicação na coleção
   legada e respeita o vínculo ativo do Personal.
 - Login desconhecido recebe 401 em instalações legadas sem tabelas Identity V2.
+- Conta bloqueada pode autenticar para consultar suas cobranças; continua sem
+  acesso às rotas de treino e recebe um painel sem dados de treinamento.
 - Cadastro verifica a configuração e a migração antes de começar a coletar os
   dados. Reabrir o navegador reinicia as verificações não persistidas.
 - Arquivo `.env.local` removido do versionamento. A remoção não apaga versões

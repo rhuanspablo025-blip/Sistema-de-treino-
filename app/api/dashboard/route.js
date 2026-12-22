@@ -8,6 +8,10 @@ export const runtime = 'nodejs';
 export async function GET() {
   const access = await requireUser({ allowBlocked: true });
   if (access.response) return access.response;
+  if (access.financialAccess.blocked) return NextResponse.json({
+    currentUser: { id: access.user.id, name: access.user.name, username: access.user.username, role: access.user.role, financialAccess: access.financialAccess },
+    students: [], workouts: [], exercises: [], admins: [], notifications: [], settings: {},
+  });
   try {
     const database = await getDatabase();
     const staff = ['admin', 'dev', 'trainer', 'SUPER_ADMIN'].includes(access.user.role);

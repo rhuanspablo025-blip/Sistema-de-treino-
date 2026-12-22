@@ -48,7 +48,6 @@ export async function POST(request) {
     await clearLoginFailures(rate.key);
     if (user.role === 'SUPER_ADMIN') await writeAuditLog(database, { userId: user.id, action: 'super_admin_login', resource: 'auth', resourceId: user.id, metadata: { ipAddress } });
     const financialAccess = await getFinancialAccess(user);
-    if (financialAccess.blocked || financialAccess.restricted) return NextResponse.json({ error: 'Acesso suspenso por inadimplência. Entre em contato com o responsável financeiro.' }, { status: 423 });
     const rememberMe = payload.rememberMe !== false;
     const maxAge = rememberMe ? SESSION_DURATION : TEMP_SESSION_DURATION;
     const token = await createSession(user, maxAge);
@@ -57,7 +56,7 @@ export async function POST(request) {
       const now = new Date();
       await client.execute({ sql: 'INSERT INTO identity_sessions(id,user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?,?)', args: [randomUUID(), user.id, createHash('sha256').update(token).digest('hex'), new Date(now.getTime() + maxAge * 1000).toISOString(), now.toISOString()] });
     }
-    const response = NextResponse.json({ user: { id: user.id, name: user.name, username: user.username, role: user.role } });
+    const response = NextResponse.json({ user: { id: user.id, name: user.name, username: user.username, role: user.role }, access: financialAccess });
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
