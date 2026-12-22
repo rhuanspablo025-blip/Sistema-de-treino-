@@ -7,6 +7,8 @@ import { getDatabase, getMongoClient } from '../../../lib/mongodb';
 import { normalizeUsername } from '../../../lib/usernames';
 import { isAdminRole, isSuperAdmin } from '../../../lib/roles';
 import { getFinancialAccess } from '../../../lib/finance-access';
+import { requireAdmin as requireAdminAccess } from '../../../lib/api-auth';
+import { legacyAccountFilter, legacyStudentFilter, canManageLegacyAccount, managesLegacyRecord } from '../../../lib/legacy-access.mjs';
 
 export const runtime = 'nodejs';
 const validRoles = new Set(['admin', 'dev', 'trainer', 'student']);
@@ -36,7 +38,7 @@ function primaryRole(roles) { return ['admin', 'dev', 'trainer', 'student'].find
 function profileDocument(user, payload = {}, existing = {}) {
   const now = new Date();
   if (user.role === 'student') return {
-    id: user.id,
+    id: existing.id || user.id,
     userId: user.id,
     name: user.name,
     phone: text(payload.phone ?? existing.phone, 40),
@@ -50,7 +52,7 @@ function profileDocument(user, payload = {}, existing = {}) {
     updatedAt: now,
   };
   if (user.role === 'trainer') return {
-    id: user.id,
+    id: existing.id || user.id,
     userId: user.id,
     name: user.name,
     cref: text(payload.cref ?? existing.cref, 40),
@@ -63,10 +65,7 @@ function profileDocument(user, payload = {}, existing = {}) {
 }
 
 async function requireAdmin() {
-  const user = await getCurrentUser();
-  if (!user) return { response: NextResponse.json({ error: 'Não autenticado.' }, { status: 401 }) };
-  if (!isAdminRole(user.role)) return { response: NextResponse.json({ error: 'Acesso negado.' }, { status: 403 }) };
-  return { user };
+  return requireAdminAccess();
 }
 
 export async function GET() {
@@ -74,14 +73,14 @@ export async function GET() {
   if (access.response) return access.response;
   try {
     const database = await getDatabase();
-    const roleFilter = isSuperAdmin(access.user) ? {} : { role: { $ne: 'SUPER_ADMIN' } };
+    const roleFilter = legacyAccountFilter(access.user);
     const users = await database.collection('users').find(roleFilter, { projection: { id: 1, username: 1, name: 1, role: 1, roles: 1, active: 1, financialAccessExempt: 1, createdAt: 1, updatedAt: 1 } }).sort({ createdAt: -1 }).limit(1000).toArray();
     const userIds = users.map((user) => user.id);
     const [students, trainers, allStudents, allTrainers] = await Promise.all([
       database.collection('students').find({ userId: { $in: userIds } }, { projection: { _id: 0, userId: 1, phone: 1, dateOfBirth: 1, goal: 1, trainerId: 1 } }).toArray(),
       database.collection('trainers').find({ userId: { $in: userIds } }, { projection: { _id: 0, userId: 1, cref: 1 } }).toArray(),
-      database.collection('students').find({}, { projection: { _id: 0, userId: 1, name: 1, phone: 1, dateOfBirth: 1, goal: 1, trainerId: 1, ownerAdminId: 1, active: 1, deletedAt: 1 } }).limit(2000).toArray(),
-      database.collection('trainers').find({}, { projection: { _id: 0, userId: 1, name: 1, cref: 1, ownerAdminId: 1, active: 1, deletedAt: 1 } }).limit(1000).toArray(),
+      database.collection('students').find(legacyStudentFilter(access.user, { activeOnly: false }), { projection: { _id: 0, userId: 1, name: 1, phone: 1, dateOfBirth: 1, goal: 1, trainerId: 1, ownerAdminId: 1, active: 1, deletedAt: 1 } }).limit(2000).toArray(),
+      database.collection('trainers').find(legacyStudentFilter(access.user, { activeOnly: false }), { projection: { _id: 0, userId: 1, name: 1, cref: 1, ownerAdminId: 1, active: 1, deletedAt: 1 } }).limit(1000).toArray(),
     ]);
     const profiles = new Map([...students, ...trainers].map((profile) => [profile.userId, profile]));
     const studentProfiles = new Map(allStudents.map((profile) => [profile.userId, profile]));
@@ -122,6 +121,8 @@ export async function GET() {
 export async function POST(request) {
   const creator = await getCurrentUser();
   if (!creator) return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
+  if (!['admin', 'trainer'].includes(creator.role) && !isSuperAdmin(creator)) return NextResponse.json({ error: 'Acesso negado.' }, { status: 403 });
+  if (creator.identityV2) return NextResponse.json({ error: 'Use os convites da Central para vincular alunos com identidade verificada.' }, { status: 403 });
   const financialAccess = await getFinancialAccess(creator);
   if (financialAccess.blocked || financialAccess.restricted) return NextResponse.json({ error: 'Conta restrita por pendência financeira.' }, { status: 423 });
   try {
@@ -135,6 +136,7 @@ export async function POST(request) {
     const role = primaryRole(roles);
     if (typeof payload.name !== 'string' || payload.name.trim().length < 2 || payload.name.trim().length > 120 || typeof payload.username !== 'string' || payload.username.trim().length > 30 || name.length < 2 || !normalizedUsername) return NextResponse.json({ error: 'Informe nome com até 120 caracteres e usuário válido (3 a 30 caracteres).'}, { status: 400 });
     if (!role) return NextResponse.json({ error: 'Selecione pelo menos um perfil válido.' }, { status: 400 });
+    if (!isSuperAdmin(creator) && (roles.includes('dev') || payload.financialAccessExempt === true)) return NextResponse.json({ error: 'Somente o proprietário pode conceder estas permissões.' }, { status: 403 });
     if (!validDate(text(payload.dateOfBirth, 20))) return NextResponse.json({ error: 'Data de nascimento inválida.' }, { status: 400 });
     if (['phone', 'goal', 'cref', 'trainerId'].some((key) => payload[key] !== undefined && (typeof payload[key] !== 'string' || payload[key].length > ({ phone: 40, goal: 240, cref: 40, trainerId: 64 }[key])))) return NextResponse.json({ error: 'Telefone, objetivo, CREF ou personal excede o limite permitido.' }, { status: 400 });
     if (!isAdminRole(creator.role) && !(creator.role === 'trainer' && roles.length === 1 && roles[0] === 'student')) return NextResponse.json({ error: 'Acesso negado.' }, { status: 403 });
@@ -147,6 +149,7 @@ export async function POST(request) {
     if (roles.includes('student') && roles.includes('trainer') && !requestedTrainerId) { /* self-training profile remains avulso */ }
     else if (roles.includes('student') && creator.role !== 'trainer' && (!Object.prototype.hasOwnProperty.call(payload, 'trainerId') || !requestedTrainerId)) return NextResponse.json({ error: 'Selecione um personal ou marque aluno avulso, sem personal.' }, { status: 400 });
     if (roles.includes('student') && requestedTrainerId && requestedTrainerId !== 'avulso' && !await database.collection('trainers').findOne({ userId: requestedTrainerId, active: true })) return NextResponse.json({ error: 'Personal não encontrado.' }, { status: 400 });
+    if (creator.role !== 'trainer' && requestedTrainerId && requestedTrainerId !== 'avulso' && !managesLegacyRecord(creator, await database.collection('trainers').findOne({ userId: requestedTrainerId, active: true }))) return NextResponse.json({ error: 'Personal fora da sua unidade.' }, { status: 403 });
     if (creator.role === 'trainer' && !await database.collection('trainers').findOne({ userId: creator.id, active: true })) return NextResponse.json({ error: 'Perfil de professor não encontrado.' }, { status: 403 });
     const now = new Date();
     const userId = randomUUID();
@@ -202,7 +205,8 @@ export async function PATCH(request) {
     if (!existing) {
       const students = database.collection('students');
       const profile = await students.findOne({ userId: id });
-      if (!profile || !roles.includes('student')) return NextResponse.json({ error: 'Usuário não encontrado.' }, { status: 404 });
+      if (!profile || !roles.includes('student') || !managesLegacyRecord(access.user, profile)) return NextResponse.json({ error: 'Usuário não encontrado.' }, { status: 404 });
+      if (roles.length !== 1 || roles[0] !== 'student') return NextResponse.json({ error: 'Restaure primeiro a conta com o perfil de aluno.' }, { status: 400 });
       if (password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) return NextResponse.json({ error: 'Defina uma senha com pelo menos 8 caracteres e no máximo 72 bytes para ativar o acesso.' }, { status: 400 });
       if (password !== payload.confirmPassword) return NextResponse.json({ error: 'As senhas não conferem.' }, { status: 400 });
       if (payload.active !== undefined && typeof payload.active !== 'boolean') return NextResponse.json({ error: 'Status de usuário inválido.' }, { status: 400 });
@@ -213,16 +217,23 @@ export async function PATCH(request) {
       if (requestedTrainerId && requestedTrainerId !== 'avulso' && !await database.collection('trainers').findOne({ userId: requestedTrainerId, active: true })) return NextResponse.json({ error: 'Personal não encontrado.' }, { status: 400 });
       const trainerId = requestedTrainerId === 'avulso' ? null : requestedTrainerId || null;
       if (trainerId && !await database.collection('trainers').findOne({ userId: trainerId, active: true })) return NextResponse.json({ error: 'Personal não encontrado.' }, { status: 400 });
-      await users.insertOne(user);
-      await students.updateOne({ userId: id }, { $set: profileDocument({ ...user, role: 'student' }, { ...payload, trainerId }, profile) });
-      if (roles.includes('trainer')) await database.collection('trainers').updateOne({ userId: id }, { $set: profileDocument({ ...user, role: 'trainer' }, payload, {}) }, { upsert: true });
-      await writeAuditLog(database, { userId: access.user.id, action: 'create', resource: 'user', resourceId: id, metadata: { role: 'student', username: normalizedUsername, restoredProfile: true } });
+      if (trainerId && trainerId !== 'avulso' && !managesLegacyRecord(access.user, await database.collection('trainers').findOne({ userId: trainerId, active: true }))) return NextResponse.json({ error: 'Personal fora da sua unidade.' }, { status: 403 });
+      const profileFields = profileDocument({ ...user, role: 'student' }, { ...payload, trainerId, ownerAdminId: user.ownerAdminId }, profile);
+      delete profileFields.measurements;
+      await database.write(null, async transaction => {
+        const session = { transaction };
+        await users.insertOne(user, { session });
+        await students.updateOne({ userId: id }, { $set: profileFields }, { session });
+        await writeAuditLog(database, { userId: access.user.id, action: 'create', resource: 'user', resourceId: id, metadata: { role: 'student', username: normalizedUsername, restoredProfile: true }, session });
+      });
       return NextResponse.json({ user: publicUser(user) }, { status: 201 });
     }
     if (existing.deletedAt) return NextResponse.json({ error: 'Este cadastro foi excluído e não pode mais ser alterado.' }, { status: 410 });
+    if (!canManageLegacyAccount(access.user, existing)) return NextResponse.json({ error: 'Usuário não encontrado.' }, { status: 404 });
+    if (roles.includes('dev') && !isSuperAdmin(access.user)) return NextResponse.json({ error: 'Somente o proprietário pode conceder estas permissões.' }, { status: 403 });
     if (existing.role === 'SUPER_ADMIN' || role === 'SUPER_ADMIN') return NextResponse.json({ error: 'A role SUPER_ADMIN é protegida e não pode ser alterada por esta API.' }, { status: 403 });
     if (payload.active !== undefined && typeof payload.active !== 'boolean') return NextResponse.json({ error: 'Status de usuário inválido.' }, { status: 400 });
-    const updated = { ...existing, name, username: normalizedUsername, role, roles, financialAccessExempt: roles.some((item) => ['admin','dev'].includes(item)) && payload.financialAccessExempt === true, active: payload.active === undefined ? existing.active !== false : payload.active, updatedAt: new Date() };
+    const updated = { ...existing, name, username: normalizedUsername, role, roles, financialAccessExempt: isSuperAdmin(access.user) ? roles.some((item) => ['admin','dev'].includes(item)) && payload.financialAccessExempt === true : existing.financialAccessExempt === true, active: payload.active === undefined ? existing.active !== false : payload.active, updatedAt: new Date() };
     if (existing.role !== role || (existing.active !== false) !== updated.active) updated.sessionVersion = (existing.sessionVersion || 0) + 1;
     if (password) {
       updated.passwordHash = await bcrypt.hash(password, 12);
@@ -239,16 +250,23 @@ export async function PATCH(request) {
       if (!Object.prototype.hasOwnProperty.call(payload, 'trainerId')) return NextResponse.json({ error: 'Selecione um personal ou marque aluno avulso, sem personal.' }, { status: 400 });
       trainerId = text(payload.trainerId, 64);
       if (trainerId && trainerId !== 'avulso' && !await trainers.findOne({ userId: trainerId, active: true })) return NextResponse.json({ error: 'Personal não encontrado.' }, { status: 400 });
+      if (trainerId && trainerId !== 'avulso' && !managesLegacyRecord(access.user, await trainers.findOne({ userId: trainerId, active: true }))) return NextResponse.json({ error: 'Personal fora da sua unidade.' }, { status: 403 });
       if (trainerId === 'avulso') trainerId = null;
     }
-    await users.replaceOne({ id }, updated);
-    if (roles.includes('student')) await students.updateOne({ userId: id }, { $set: profileDocument({ ...updated, role: 'student' }, { ...payload, trainerId }, priorStudent || {}) }, { upsert: true });
-    else if (priorStudent) await students.updateOne({ userId: id }, { $set: { active: false, updatedAt: new Date() } });
-    if (roles.includes('trainer')) await trainers.updateOne({ userId: id }, { $set: profileDocument({ ...updated, role: 'trainer' }, payload, priorTrainer || {}) }, { upsert: true });
-    else if (priorTrainer) await trainers.updateOne({ userId: id }, { $set: { active: false, updatedAt: new Date() } });
-    await writeAuditLog(database, { userId: access.user.id, action: 'update', resource: 'user', resourceId: id, metadata: { role, roles, active: updated.active } });
-    if (JSON.stringify(existing.roles || [existing.role]) !== JSON.stringify(roles)) await writeAuditLog(database, { userId: access.user.id, action: 'permission_change', resource: 'user', resourceId: id, metadata: { previousRoles: existing.roles || [existing.role], roles } });
-    if (password) await writeAuditLog(database, { userId: access.user.id, action: 'password_change', resource: 'user', resourceId: id, metadata: { accountUsername: normalizedUsername } });
+    await database.write(null, async transaction => {
+      const options = { session: { transaction } };
+      await users.replaceOne({ id }, updated, options);
+      if (roles.includes('student')) {
+        const fields = profileDocument({ ...updated, role: 'student' }, { ...payload, trainerId, ownerAdminId: updated.ownerAdminId }, priorStudent || {});
+        if (priorStudent) delete fields.measurements;
+        await students.updateOne({ userId: id }, { $set: fields }, { ...options, upsert: true });
+      } else if (priorStudent) await students.updateOne({ userId: id }, { $set: { active: false, updatedAt: new Date() } }, options);
+      if (roles.includes('trainer')) await trainers.updateOne({ userId: id }, { $set: profileDocument({ ...updated, role: 'trainer' }, { ...payload, ownerAdminId: updated.ownerAdminId }, priorTrainer || {}) }, { ...options, upsert: true });
+      else if (priorTrainer) await trainers.updateOne({ userId: id }, { $set: { active: false, updatedAt: new Date() } }, options);
+      await writeAuditLog(database, { userId: access.user.id, action: 'update', resource: 'user', resourceId: id, metadata: { role, roles, active: updated.active }, session: options.session });
+      if (JSON.stringify(existing.roles || [existing.role]) !== JSON.stringify(roles)) await writeAuditLog(database, { userId: access.user.id, action: 'permission_change', resource: 'user', resourceId: id, metadata: { previousRoles: existing.roles || [existing.role], roles }, session: options.session });
+      if (password) await writeAuditLog(database, { userId: access.user.id, action: 'password_change', resource: 'user', resourceId: id, metadata: { accountUsername: normalizedUsername }, session: options.session });
+    });
     return NextResponse.json({ user: publicUser(updated) });
   } catch (error) {
     if (error.code === 11000 && error.keyPattern?.username) return NextResponse.json({ error: 'Este nome de usuário já está em uso.' }, { status: 409 });
@@ -263,8 +281,9 @@ export async function DELETE(request) {
     const id = new URL(request.url).searchParams.get('id');
     if (!id || id === access.user.id || !/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'Não é possível excluir este usuário.' }, { status: 400 });
     const database = await getDatabase();
-    const target = await database.collection('users').findOne({ id }, { projection: { role: 1, roles: 1 } });
+    const target = await database.collection('users').findOne({ id });
     if (!target) return NextResponse.json({ error: 'Usuário não encontrado.' }, { status: 404 });
+    if (!canManageLegacyAccount(access.user, target)) return NextResponse.json({ error: 'Usuário não encontrado.' }, { status: 404 });
     if (target?.role === 'SUPER_ADMIN') return NextResponse.json({ error: 'A conta proprietária não pode ser desativada por esta API.' }, { status: 403 });
     const now = new Date();
     const client = await getMongoClient('accounts');

@@ -9,7 +9,7 @@ function safeDestination() {
   return next?.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/';
 }
 
-const Icon = ({ children }) => <span className="simple-icon">{children}</span>;
+const Icon = ({ children }) => <span className="simple-icon" aria-hidden="true">{children}</span>;
 const Activity = () => <Icon>⌁</Icon>;
 const ArrowRight = () => <Icon>›</Icon>;
 const LockKeyhole = () => <Icon>◆</Icon>;

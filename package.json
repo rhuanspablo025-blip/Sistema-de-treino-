@@ -11,6 +11,7 @@
     "start": "next start",
     "test": "node --test",
     "test:smoke": "node scripts/smoke-release.mjs",
+    "test:browser": "node scripts/smoke-release.mjs --browser",
     "admin:create": "node scripts/create-admin-user.js",
     "super-admin:setup": "node scripts/setup-super-admin.js",
     "dev:create": "node scripts/create-dev-user.js",
@@ -29,5 +30,8 @@
     "react": "latest",
     "react-dom": "latest",
     "three": "0.187.0"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
   }
 }

@@ -7,6 +7,7 @@ import { resolveAuthenticatedIdentity, canReadWorkout } from '../../../lib/ident
 import { writeAuditLog } from '../../../lib/audit';
 import validation from '../../../lib/workout-plan-validation.cjs';
 import { isAdminUser, rolesFor } from '../../../lib/user-roles';
+import { canReadLegacyStudent } from '../../../lib/legacy-access.mjs';
 
 export const runtime = 'nodejs';
 const idPattern = /^[0-9a-f-]{36}$/i;
@@ -21,7 +22,7 @@ async function ownedPlanFilter(database, user, planId) {
     const client = await getTursoClient();
     return await canReadWorkout(client, await resolveAuthenticatedIdentity(client, user), plan) ? plan : null;
   }
-  if (isAdminUser(user)) return plan;
+  if (isAdminUser(user)) return canReadLegacyStudent(user, await database.collection('students').findOne({ userId: plan.studentId, active: true })) ? plan : null;
   const roles = rolesFor(user);
   const ownStudentPlan = roles.has('student') && plan.studentId === user.id && plan.active !== false && await database.collection('students').findOne({ userId: user.id, active: true });
   const assignedStudent = roles.has('trainer') && await database.collection('students').findOne({ userId: plan.studentId, trainerId: user.id, active: true });
