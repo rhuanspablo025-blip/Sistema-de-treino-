@@ -7,6 +7,8 @@ import CardioPerformance from "../components/CardioPerformance";
 import MuscleAnalytics from "../components/MuscleAnalytics";
 import TrainingDesk from "../components/TrainingDesk";
 import { loadStudentWorkout, performedLoads, weekDays } from '../lib/student-workout.mjs';
+import PerformedSets from '../components/PerformedSets';
+import { createSetDraft, normalizePerformedSets } from '../lib/performed-sets.mjs';
 import ThemeToggle from "../components/ThemeToggle";
 import AtlasLoading from "../components/AtlasLoading";
 import Image from "next/image";
@@ -392,7 +394,7 @@ function StudentView({ student, onBack }) {
   const [workoutExercises, setWorkoutExercises] = useState([]);
   const [history, setHistory] = useState([]);
   const [selectedExercise, setSelectedExercise] = useState(0);
-  const [notes, setNotes] = useState({});
+  const [setDrafts, setSetDrafts] = useState({});
   const [seriesTypes, setSeriesTypes] = useState({});
   const [chartPeriod, setChartPeriod] = useState("1 mês");
   const [studentPanel, setStudentPanel] = useState("workout");
@@ -461,17 +463,13 @@ function StudentView({ student, onBack }) {
   async function toggleCompleted(index) {
     const item = exercises[index];
     if (!item || completed.has(item.exerciseId) || !workout || savingRef.current) return;
-    const rawLoad = String(notes[item.id] ?? item.load ?? 0).trim().replace(',', '.');
-    const load = rawLoad === '' ? 0 : Number(rawLoad);
-    if (!Number.isFinite(load) || load < 0 || load > 10000) {
-      setSaveError('Informe uma carga válida em kg. Use 0 para exercícios sem carga adicional.');
-      return;
-    }
-    const repetitions = Number(String(item.repetitions).match(/[0-9]+/)?.[0] || 0);
+    let performedSets;
+    try { performedSets = normalizePerformedSets(setDrafts[item.id] || createSetDraft(item)); }
+    catch (error) { setSaveError(error.message); return; }
     const key = `${student.id}:${workout.id}:${item.id}:${new Date().toDateString()}`;
     if (!pendingRecords.current.has(key)) pendingRecords.current.set(key, {
       requestId: crypto.randomUUID(), studentId: student.id, workoutId: workout.id, exerciseId: item.exerciseId,
-      sets: Array.from({ length: item.sets }, () => ({ repetitions, load })),
+      sets: performedSets,
       observations: seriesTypes[item.id] || '',
     });
     savingRef.current = true;
@@ -592,24 +590,13 @@ function StudentView({ student, onBack }) {
           <div className="exercise-detail">
             <div className="detail-heading">
               <div>
-                <p className="eyebrow">REGISTRO DA SÉRIE</p>
+                <p className="eyebrow">REGISTRO DO EXERCÍCIO</p>
                 <h3>{activeExercise.name}</h3>
               </div>
               <span>{activeExercise.detail}</span>
             </div>
             <div className="detail-fields">
-              <label>
-                Carga usada
-                <input
-                  value={notes[activeExercise.id] ?? activeExercise.load}
-                  onChange={(event) =>
-                    setNotes((current) => ({
-                      ...current,
-                      [activeExercise.id]: event.target.value,
-                    }))
-                  }
-                />
-              </label>
+              <PerformedSets rows={setDrafts[activeExercise.id] || createSetDraft(activeExercise)} disabled={savingExercise !== null || completed.has(activeExercise.exerciseId)} onChange={rows => setSetDrafts(current => ({ ...current, [activeExercise.id]: rows }))} />
               <label>
                 Tipo de série
                 <select

@@ -6,6 +6,7 @@ import { getDatabase, getTursoClient } from '../../../lib/mongodb';
 import { resolveAuthenticatedIdentity, canReadWorkout } from '../../../lib/identity-authorization.mjs';
 import { writeAuditLog } from '../../../lib/audit';
 import { hasAnyRole, isAdminUser } from '../../../lib/user-roles';
+import { canReadLegacyStudent } from '../../../lib/legacy-access.mjs';
 
 export const runtime = 'nodejs';
 const idPattern = /^[0-9a-f-]{36}$/i;
@@ -14,12 +15,12 @@ const text = (value, limit = 500) => typeof value === 'string' ? value.trim().sl
 async function canAccessWorkout(database, user, workout) {
   if (!workout || workout.archived === true) return false;
   const plan = await database.collection('workout_plans').findOne({ id: workout.workoutPlanId });
-  if (!plan) return false;
+  if (!plan || plan.deletedAt) return false;
   if (user.identityV2) {
     const client = await getTursoClient();
     return !plan.deletedAt && await canReadWorkout(client, await resolveAuthenticatedIdentity(client, user), plan);
   }
-  if (isAdminUser(user)) return true;
+  if (isAdminUser(user)) return canReadLegacyStudent(user, await database.collection('students').findOne({ userId: plan.studentId, active: true }));
   const ownStudentPlan = hasAnyRole(user, ['student']) && plan.studentId === user.id && plan.active !== false && !plan.deletedAt && await database.collection('students').findOne({ userId: user.id, active: true });
   if (ownStudentPlan) return true;
   return hasAnyRole(user, ['trainer']) && Boolean(await database.collection('students').findOne({ userId: plan.studentId, trainerId: user.id, active: true }));

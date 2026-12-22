@@ -79,3 +79,31 @@ legados, aplicação revisada das migrações e validação de rollback.
 
 As datas são metas de planejamento; nenhum serviço externo pendente deve ser
 declarado operacional sem a respectiva evidência.
+
+## Segunda rodada — séries realizadas e isolamento das unidades
+
+- Registro de repetições e carga de cada série, com inclusão e remoção de séries.
+  Prescrições por faixa ou tempo exigem que o aluno informe as repetições reais;
+  o app não converte automaticamente a primeira quantidade em execução.
+- Administradores comuns acessam alunos e contas somente por `ownerAdminId`
+  ou `tenantId` explícito. Listagem, leitura e alterações de ficha, exercícios,
+  histórico, medidas e contas usam esse escopo. Professores mantêm o acesso aos
+  alunos atribuídos; o proprietário já identificado mantém o acesso global.
+- Trocar o responsável de uma unidade pelo corpo da requisição não é permitido.
+  Vincular professor de outra unidade e conceder DEV/isencão pelo administrador
+  comum são recusados. Contas Identity V2 usam o fluxo de convite já existente,
+  sem criação paralela de contas legadas sem verificações.
+- Históricos e auditoria são gravados na mesma transação. Edição de contas
+  preserva o identificador do perfil legado e não sobrescreve suas medidas.
+- A homologação HTTP inclui duas unidades, acesso autorizado e negado, edição,
+  exclusão, restauração de conta, tentativa de transferência de unidade e séries
+  com cargas e repetições diferentes.
+- `npm run test:browser` acrescenta login pelo navegador, seleção do dia,
+  preenchimento das séries, persistência após recarregar e teste de overflow em
+  390×844. Instale o navegador com `npx playwright install chromium`; o CI o
+  instala com dependências. O teste usa somente banco temporário.
+
+Registros legados sem vínculo de unidade não passam a pertencer ao administrador
+que os consulta. A reconciliação desses registros continua necessária antes do
+lançamento e deve ser conduzida pelo proprietário verificado, sem atribuição
+automática ou migração de dados em produção nesta rodada.
