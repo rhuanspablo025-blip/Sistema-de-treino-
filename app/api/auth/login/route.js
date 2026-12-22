@@ -8,6 +8,7 @@ import { clearLoginFailures, checkLoginRateLimit, recordLoginFailure } from '../
 import { writeAuditLog } from '../../../../lib/audit';
 import { verifyPassword } from '../../../../lib/identity-service.mjs';
 import { createHash, randomUUID } from 'node:crypto';
+import { findLoginIdentity } from '../../../../lib/identity-login.mjs';
 
 export const runtime = 'nodejs';
 
@@ -32,8 +33,7 @@ export async function POST(request) {
     let validPassword = user && user.active !== false && await bcrypt.compare(String(password), user.passwordHash || '');
     if (!user) {
       const client = await getTursoClient();
-      const identity = await client.execute({ sql: `SELECT u.id,u.full_name,u.username,u.role,u.status,c.password_hash FROM identity_users u JOIN identity_credentials c ON c.user_id=u.id WHERE u.username=? COLLATE NOCASE LIMIT 1`, args: [normalizedUsername] });
-      const row = identity.rows[0];
+      const row = await findLoginIdentity(client, normalizedUsername);
       if (row) {
         user = { id: row.id, name: row.full_name, username: row.username, role: row.role === 'PERSONAL' ? 'trainer' : 'student', active: row.status === 'ACTIVE', sessionVersion: 0, identityV2: true };
         validPassword = user.active && Buffer.byteLength(password, 'utf8') <= 256 && await verifyPassword(password, row.password_hash);

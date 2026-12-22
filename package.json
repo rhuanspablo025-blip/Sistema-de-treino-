@@ -10,6 +10,7 @@
     "build": "node --test tests/anatomy-model-access.test.mjs && node scripts/migrate-on-build.js && next build",
     "start": "next start",
     "test": "node --test",
+    "test:smoke": "node scripts/smoke-release.mjs",
     "admin:create": "node scripts/create-admin-user.js",
     "super-admin:setup": "node scripts/setup-super-admin.js",
     "dev:create": "node scripts/create-dev-user.js",

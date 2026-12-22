@@ -30,12 +30,24 @@ export default function RegisterPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [complete, setComplete] = useState(false);
+  const [availability, setAvailability] = useState('checking');
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/identity/availability').then(async response => {
+      if (!response.ok) throw new Error('Cadastro indisponível.');
+      const body = await response.json();
+      if (active) setAvailability(body.available === true ? 'available' : 'unavailable');
+    }).catch(() => { if (active) setAvailability('unavailable'); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem('atlasfit.identity-draft') || '{}');
       setForm((current) => ({ ...current, role: saved.role || '', fullName: saved.fullName || '', username: saved.username || '', studentMode: saved.studentMode || '' }));
-      if (Number.isInteger(saved.step) && saved.step > 0 && saved.step < 8) setStep(saved.step);
+      // Verification proofs and passwords are intentionally not persisted.
+      // A reloaded page must restart verification instead of jumping to completion.
     } catch { /* Ignore an invalid or unavailable draft. */ }
   }, []);
 
@@ -136,6 +148,8 @@ export default function RegisterPage() {
     <button type="button" className="identity-secondary" disabled={busy || (purpose === 'EMAIL' ? !form.email : !form.phone)} onClick={() => sendCode(purpose)}>{challengeId[purpose] ? 'Reenviar código' : 'Enviar código'}</button>
     {challengeId[purpose] && <div className="identity-code-row"><input aria-label="Código de confirmação" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" value={code[purpose]} onChange={(event) => setCode((value) => ({ ...value, [purpose]: event.target.value.replace(/\D/g, '').slice(0, 6) }))} /><button type="button" className="identity-secondary" disabled={busy || code[purpose].length !== 6} onClick={() => verifyCode(purpose)}>{verified[purpose] ? 'Confirmado ✓' : 'Validar código'}</button></div>}
   </div>;
+
+  if (availability !== 'available') return <AuthShell><section className="identity-register"><header className="identity-heading"><span className="identity-kicker">ATLASFIT · NOVA CONTA</span><h1>{availability === 'checking' ? 'Preparando seu cadastro…' : 'Cadastro temporariamente indisponível'}</h1><p role="status">{availability === 'checking' ? 'Verificando a disponibilidade.' : 'Tente novamente mais tarde ou fale com o responsável pela sua academia.'}</p></header><div className="identity-login-foot">Já tem uma conta? <a href="/login">Entrar</a></div></section></AuthShell>;
 
   return <AuthShell><section className="identity-register">
     <header className="identity-heading"><span className="identity-kicker">ATLASFIT · NOVA CONTA</span><h1>{complete ? 'Sua jornada começa agora.' : 'Treino com identidade.'}</h1><p>{complete ? 'Cadastro concluído com contatos verificados.' : 'Um cadastro seguro, em etapas claras e no seu ritmo.'}</p></header>

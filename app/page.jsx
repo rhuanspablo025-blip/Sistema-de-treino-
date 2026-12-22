@@ -6,6 +6,7 @@ import { currentMeasures } from "../lib/body-shape.mjs";
 import CardioPerformance from "../components/CardioPerformance";
 import MuscleAnalytics from "../components/MuscleAnalytics";
 import TrainingDesk from "../components/TrainingDesk";
+import { loadStudentWorkout, performedLoads, weekDays } from '../lib/student-workout.mjs';
 import ThemeToggle from "../components/ThemeToggle";
 import AtlasLoading from "../components/AtlasLoading";
 import Image from "next/image";
@@ -379,6 +380,13 @@ function StudentProfile({ student, measurements, setMeasurements, onBack, onSave
 
 function StudentView({ student, onBack }) {
   const [workoutPlan, setWorkoutPlan] = useState(null);
+  const [availableWorkouts, setAvailableWorkouts] = useState([]);
+  const [requestedWorkoutId, setRequestedWorkoutId] = useState('');
+  const [reload, setReload] = useState(0);
+  const [saveError, setSaveError] = useState('');
+  const [savingExercise, setSavingExercise] = useState(null);
+  const savingRef = useRef(false);
+  const pendingRecords = useRef(new Map());
   const [editingOwnPlan, setEditingOwnPlan] = useState(false);
   const [workout, setWorkout] = useState(null);
   const [workoutExercises, setWorkoutExercises] = useState([]);
@@ -404,10 +412,8 @@ function StudentView({ student, onBack }) {
   const activeExercise = exercises[selectedExercise];
   const completed = new Set(history.filter((record) => new Date(record.date).toDateString() === new Date().toDateString()).map((record) => record.exerciseId));
   const progress = exercises.length ? Math.round((exercises.filter((item) => completed.has(item.exerciseId)).length / exercises.length) * 100) : 0;
-  const loadHistory = activeExercise ? history
-    .filter((record) => record.exerciseId === activeExercise.exerciseId && new Date(record.date) >= new Date(Date.now() - periodDays[chartPeriod] * 86400000))
-    .flatMap((record) => (record.sets || []).map((set) => Number(set.load)))
-    .filter((load) => Number.isFinite(load) && load > 0) : [];
+  const loadHistory = activeExercise ? performedLoads(history, activeExercise.exerciseId, periodDays[chartPeriod]) : [];
+  const chartMaximum = Math.max(1, ...loadHistory);
   useEffect(() => {
     let active = true;
     async function loadStudentData() {
@@ -422,41 +428,16 @@ function StudentView({ student, onBack }) {
         return;
       }
       try {
-        const getJson = async (url) => {
-          const response = await fetch(url);
-          const body = await response.json();
-          if (!response.ok) throw new Error(body.error || 'Falha ao carregar dados.');
-          return body;
-        };
-        const plans = await getJson(`/api/workout-plans?studentId=${encodeURIComponent(student.id)}`);
-        const selectedPlan = plans.plans.find((item) => item.active !== false);
+        const data = await loadStudentWorkout(student.id, requestedWorkoutId);
         if (!active) return;
-        setWorkoutPlan(selectedPlan || null);
-        if (!selectedPlan) {
-          setWorkout(null);
-          setWorkoutExercises([]);
-          setHistory([]);
-          return;
-        }
-        const workouts = await getJson(`/api/workouts?workoutPlanId=${encodeURIComponent(selectedPlan.id)}`);
-        const selectedWorkout = workouts.workouts[0] || null;
-        if (!active) return;
-        setWorkout(selectedWorkout);
-        if (!selectedWorkout) {
-          setWorkoutExercises([]);
-          setHistory([]);
-          return;
-        }
-        const [exerciseData, historyData, measurementData] = await Promise.all([
-          getJson(`/api/workout-exercises?workoutId=${encodeURIComponent(selectedWorkout.id)}`),
-          getJson(`/api/workout-history?studentId=${encodeURIComponent(student.id)}&workoutId=${encodeURIComponent(selectedWorkout.id)}`),
-          getJson(`/api/body-measurements?studentId=${encodeURIComponent(student.id)}`),
-        ]);
-        if (!active) return;
-        setWorkoutExercises(exerciseData.exercises);
-        setHistory(historyData.history);
-        setMeasurementHistory(measurementData.measurements);
-        setMeasurements(currentMeasures(measurementData.measurements));
+        setWorkoutPlan(data.plan);
+        setAvailableWorkouts(data.workouts);
+        setWorkout(data.workout);
+        setWorkoutExercises(data.exercises);
+        setHistory(data.history);
+        setMeasurementHistory(data.measurements);
+        setMeasurements(currentMeasures(data.measurements));
+        setSaveError('');
         setSelectedExercise(0);
       } catch (loadError) {
         if (active) setError(loadError.message);
@@ -466,34 +447,54 @@ function StudentView({ student, onBack }) {
     }
     loadStudentData();
     return () => { active = false; };
-  }, [student.id, student.profileMissing]);
+  }, [student.id, student.profileMissing, requestedWorkoutId, reload]);
   const profileDevEnabled = true;
   if (loading) return <div className="page-content"><p className="heading-copy">Carregando sua ficha...</p></div>;
-  if (error) return <div className="page-content"><p className="login-error">{error}</p></div>;
+  if (error) return <div className="page-content"><p className="login-error" role="alert">{error}</p><button className="outline-button" onClick={() => setReload(value => value + 1)}>Tentar novamente</button></div>;
   if (student.profileMissing) return <div className="page-content"><div className="page-heading"><div><p className="eyebrow">ÁREA DO ALUNO</p><h1>Olá, {student.name.split(" ")[0]}!</h1><p className="heading-copy">Esta conta não tem um perfil de aluno cadastrado. Nenhuma ficha de outra pessoa será exibida aqui.</p></div>{onBack && <button className="outline-button" onClick={onBack}>← Visão do administrador</button>}</div><MuscleAnalytics draftEntries={[]} /></div>;
-  if (editingOwnPlan) return <div className="page-content"><div className="page-heading"><div><p className="eyebrow">ÁREA DO ALUNO</p><h1>Minha ficha de treino</h1><p className="heading-copy">Monte e salve sua ficha com sua senha.</p></div><button className="outline-button" onClick={() => setEditingOwnPlan(false)}>← Voltar</button></div><WorkoutPlanManager students={[student]} canEdit onNewStudent={() => {}} onGoToExercises={() => {}} studentMode /></div>;
-  if (!workoutPlan || !workout || exercises.length === 0) return <div className="page-content"><div className="page-heading"><div><p className="eyebrow">ÁREA DO ALUNO</p><h1>Olá, {student.name.split(" ")[0]}!</h1><p className="heading-copy">{student.trainerId ? 'Seu personal responsável gerencia sua ficha.' : 'Sua ficha ainda não foi cadastrada.'}</p></div>{!student.trainerId && <button className="primary-button" onClick={() => setEditingOwnPlan(true)}>Montar minha ficha</button>}{onBack && <button className="outline-button" onClick={onBack}>← Visão do administrador</button>}</div><MuscleAnalytics studentId={student.id} /></div>;
+  const closeEditor = () => { setEditingOwnPlan(false); setReload(value => value + 1); };
+  const workoutSelector = availableWorkouts.length > 0 && <label className="workout-day-selector">Dia de treino<select value={workout?.id || ''} disabled={savingExercise !== null} onChange={event => setRequestedWorkoutId(event.target.value)}>{availableWorkouts.map(day => <option key={day.id} value={day.id}>{weekDays.find(([key]) => key === day.dayOfWeek)?.[1] || 'Treino'} · {day.isRestDay ? 'Descanso' : day.name}</option>)}</select></label>;
+  if (editingOwnPlan) return <div className="page-content"><div className="page-heading"><div><p className="eyebrow">ÁREA DO ALUNO</p><h1>Minha ficha de treino</h1><p className="heading-copy">Monte e salve sua ficha com sua senha.</p></div><button className="outline-button" onClick={closeEditor}>← Voltar</button></div><WorkoutPlanManager students={[student]} canEdit onNewStudent={() => {}} onGoToExercises={() => {}} onSaved={closeEditor} studentMode /></div>;
+  if (!workoutPlan || !workout || exercises.length === 0) return <div className="page-content"><div className="page-heading"><div><p className="eyebrow">ÁREA DO ALUNO</p><h1>Olá, {student.name.split(" ")[0]}!</h1><p className="heading-copy">{workout?.isRestDay ? 'Dia de descanso. Confira os outros dias da sua ficha.' : workout ? 'Este dia ainda não tem exercícios cadastrados.' : student.trainerId ? 'Seu personal responsável gerencia sua ficha.' : 'Sua ficha ainda não foi cadastrada.'}</p></div>{!student.trainerId && <button className="primary-button" onClick={() => setEditingOwnPlan(true)}>Montar minha ficha</button>}<button className="outline-button" onClick={() => setStudentPanel('profile')}>Meu perfil</button>{onBack && <button className="outline-button" onClick={onBack}>← Visão do administrador</button>}</div>{studentPanel === 'profile' ? <StudentProfile student={student} measurements={measurements} setMeasurements={setMeasurements} history={measurementHistory} onSaved={record => { setMeasurementHistory(current => [record, ...current]); setMeasurements(current => ({ ...current, ...record })); }} onBack={() => setStudentPanel('workout')} /> : <>{workoutSelector}<MuscleAnalytics studentId={student.id} /></>}</div>;
   if (studentPanel === "profile") return <StudentProfile student={student} measurements={measurements} setMeasurements={setMeasurements} history={measurementHistory} onSaved={(record) => { setMeasurementHistory((current) => [record, ...current]); setMeasurements(record); }} onBack={() => setStudentPanel("workout")} />;
 
   async function toggleCompleted(index) {
     const item = exercises[index];
-    if (!item || completed.has(item.exerciseId) || !workout) return;
-    const load = Number(String(notes[item.id] ?? item.load ?? 0).replace(',', '.').match(/[0-9]+(?:\.[0-9]+)?/)?.[0] || 0);
-    const repetitions = Number(item.repetitions.match(/[0-9]+/)?.[0] || 0);
-    const response = await fetch('/api/workout-history', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        studentId: student.id, workoutId: workout.id, exerciseId: item.exerciseId,
-        sets: Array.from({ length: item.sets }, () => ({ repetitions, load })),
-        observations: seriesTypes[item.id] || '',
-      }),
-    });
-    const body = await response.json();
-    if (!response.ok) {
-      setError(body.error || 'Não foi possível registrar o treino.');
+    if (!item || completed.has(item.exerciseId) || !workout || savingRef.current) return;
+    const rawLoad = String(notes[item.id] ?? item.load ?? 0).trim().replace(',', '.');
+    const load = rawLoad === '' ? 0 : Number(rawLoad);
+    if (!Number.isFinite(load) || load < 0 || load > 10000) {
+      setSaveError('Informe uma carga válida em kg. Use 0 para exercícios sem carga adicional.');
       return;
     }
-    setHistory((current) => [body.record, ...current]);
+    const repetitions = Number(String(item.repetitions).match(/[0-9]+/)?.[0] || 0);
+    const key = `${student.id}:${workout.id}:${item.id}:${new Date().toDateString()}`;
+    if (!pendingRecords.current.has(key)) pendingRecords.current.set(key, {
+      requestId: crypto.randomUUID(), studentId: student.id, workoutId: workout.id, exerciseId: item.exerciseId,
+      sets: Array.from({ length: item.sets }, () => ({ repetitions, load })),
+      observations: seriesTypes[item.id] || '',
+    });
+    savingRef.current = true;
+    setSavingExercise(item.id);
+    setSaveError('');
+    try {
+      const response = await fetch('/api/workout-history', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pendingRecords.current.get(key)),
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        if (response.status >= 400 && response.status < 500) pendingRecords.current.delete(key);
+        throw new Error(body.error || 'Não foi possível registrar o treino.');
+      }
+      pendingRecords.current.delete(key);
+      setHistory(current => [body.record, ...current.filter(record => record.id !== body.record.id)]);
+    } catch (error) {
+      setSaveError(error.message || 'Falha de conexão. Tente novamente para confirmar o registro.');
+    } finally {
+      savingRef.current = false;
+      setSavingExercise(null);
+    }
   }
 
   return (
@@ -513,6 +514,8 @@ function StudentView({ student, onBack }) {
           ← Visão do administrador
         </button>}
       </div>
+      {workoutSelector}
+      {saveError && <p className="login-error" role="alert">{saveError}</p>}
       <div className="student-hero">
         <div>
           <span className="student-pill">{workout.name}</span>
@@ -554,13 +557,14 @@ function StudentView({ student, onBack }) {
               >
                 <button
                   className="check-circle"
+                  disabled={savingExercise !== null || completed.has(exercise.exerciseId)}
                   onClick={(event) => {
                     event.stopPropagation();
                     toggleCompleted(index);
                   }}
                   aria-label={
                     completed.has(exercise.exerciseId)
-                      ? `Desmarcar ${exercise.name}`
+                      ? `${exercise.name} concluído`
                       : `Concluir ${exercise.name}`
                   }
                 >
@@ -574,6 +578,7 @@ function StudentView({ student, onBack }) {
                 <i>{completed.has(exercise.exerciseId) ? "Concluído" : exercise.rest}</i>
                 <button
                   className="complete-button"
+                  disabled={savingExercise !== null || completed.has(exercise.exerciseId)}
                   onClick={(event) => {
                     event.stopPropagation();
                     toggleCompleted(index);
@@ -627,11 +632,12 @@ function StudentView({ student, onBack }) {
               </label>
               <button
                 className="primary-button"
+                disabled={savingExercise !== null || completed.has(activeExercise.exerciseId)}
                 onClick={() => toggleCompleted(selectedExercise)}
               >
                 {completed.has(activeExercise.exerciseId)
-                  ? "✓ Série concluída"
-                  : "Marcar como concluído"}
+                  ? "✓ Exercício concluído"
+                  : savingExercise === activeExercise.id ? "Salvando…" : "Marcar como concluído"}
               </button>
             </div>
           </div>
@@ -664,8 +670,8 @@ function StudentView({ student, onBack }) {
             </div>
             <div className="chart">
               <div className="chart-y">
-                <span>50</span>
-                <span>25</span>
+                <span>{chartMaximum}</span>
+                <span>{Number((chartMaximum / 2).toFixed(1))}</span>
                 <span>0</span>
               </div>
               <div className="chart-bars">
@@ -679,9 +685,7 @@ function StudentView({ student, onBack }) {
                       style={{ height: `${Math.max(6, Math.min(100, (load / Math.max(...loadHistory)) * 100))}px` }}
                     />
                     <small>
-                      {index === loadHistory.length - 1
-                        ? "Hoje"
-                        : `T${index + 1}`}
+                      {`S${index + 1}`}
                     </small>
                   </div>
                 ))}
@@ -689,7 +693,7 @@ function StudentView({ student, onBack }) {
             </div>
             <p className="chart-caption">
               Último registro:{" "}
-              <strong>{loadHistory.at(-1) ?? notes[activeExercise.id] ?? activeExercise.load}</strong>
+              <strong>{loadHistory.at(-1) ?? 'Sem registro'}</strong>
             </p>
           </div>
           <div className="student-side-card">

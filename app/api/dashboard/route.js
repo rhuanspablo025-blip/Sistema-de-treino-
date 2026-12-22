@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireUser } from '../../../lib/api-auth';
-import { getDatabase } from '../../../lib/mongodb';
+import { getDatabase, getTursoClient } from '../../../lib/mongodb';
+import { identityDashboardStudents } from '../../../lib/dashboard-students.mjs';
 
 export const runtime = 'nodejs';
 
@@ -16,7 +17,9 @@ export async function GET() {
         ? [{ trainerId: access.user.id }, { userId: access.user.id, trainerId: { $in: [null, ''] } }]
         : [{ trainerId: access.user.id }];
     }
-    const profiles = await database.collection('students').find(studentFilter).sort({ name: 1 }).toArray();
+    const profiles = access.user.identityV2
+      ? await identityDashboardStudents(await getTursoClient(), access.user)
+      : await database.collection('students').find(studentFilter).sort({ name: 1 }).toArray();
     const studentIds = profiles.map((student) => student.userId);
     const planFilter = staff ? { studentId: { $in: studentIds }, active: true } : { studentId: access.user.id, active: true };
     if (access.user.role === 'trainer') planFilter.trainerId = access.user.id;
@@ -53,7 +56,7 @@ export async function GET() {
 
     const [exerciseCatalog, adminUsers, academySettings] = await Promise.all([
       database.collection('exercises').find({ active: true }).sort({ name: 1 }).toArray(),
-      staff ? database.collection('users').find({ $or: [{ role: { $in: ['admin', 'trainer', 'dev'] } }, { roles: { $in: ['admin', 'trainer', 'dev'] } }], active: true }, { projection: { id: 1, username: 1, name: 1, role: 1, roles: 1 } }).toArray() : [],
+      staff && !access.user.identityV2 ? database.collection('users').find({ $or: [{ role: { $in: ['admin', 'trainer', 'dev'] } }, { roles: { $in: ['admin', 'trainer', 'dev'] } }], active: true }, { projection: { id: 1, username: 1, name: 1, role: 1, roles: 1 } }).toArray() : [],
       database.collection('app_settings').findOne({ id: 'academy' }, { projection: { _id: 0, academyName: 1, unitName: 1 } }),
     ]);
     const notifications = await database.collection('notifications').find({ userId: access.user.id }).sort({ createdAt: -1 }).limit(10).toArray();
